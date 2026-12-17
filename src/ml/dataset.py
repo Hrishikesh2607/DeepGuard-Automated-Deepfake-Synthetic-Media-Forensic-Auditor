@@ -5,7 +5,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 import torchvision.transforms as T
 
-def build_transform(mean, std, train, size=224):
+def build_transforms(mean, std, train, size=224):
     if train:
         return T.Compose([
             T.RandomHorizontalFlip(),

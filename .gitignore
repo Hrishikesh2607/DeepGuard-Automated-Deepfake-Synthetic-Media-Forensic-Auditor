@@ -6,3 +6,5 @@ __pycache__/
 faceforensics_download_v4.py
 data/*
 !data/manifest.csv
+*.zip
+models/*
