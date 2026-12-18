@@ -8,7 +8,7 @@ from src.ml.dataset import FaceFrameDataset, build_transforms
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 use_amp = device == "cuda"
-BATCH, WORKERS = 32, 4            # WORKERS=0 on Windows if loading errors
+BATCH, WORKERS = 32, 4         
 Path("models").mkdir(exist_ok=True)
 
 def compute_eer(y, p):
