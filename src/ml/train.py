@@ -41,7 +41,7 @@ def run_stage(name, model, train_loader, val_loader, epochs, lr, loss_fn, best, 
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs * len(train_loader))
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)   # needs torch >= 2.3
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)   
     bad = 0
     for ep in range(epochs):
         model.train(); t0 = time.time(); total = n = 0
@@ -81,14 +81,14 @@ if __name__ == "__main__":
 
     n_fake = sum(y for _, y, _ in train_loader.dataset.samples)
     n_real = len(train_loader.dataset) - n_fake
-    pos_weight = torch.tensor([n_real / n_fake], device=device)   # ~1.0 if balanced
+    pos_weight = torch.tensor([n_real / n_fake], device=device)   
     print(f"train frames: real={n_real} fake={int(n_fake)} pos_weight={pos_weight.item():.2f}")
     loss_fn = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
 
     best, history = {"auc": -1, "mean": mean, "std": std}, []
-    freeze_backbone(model)                                   # stage 1: head only
+    freeze_backbone(model)                         
     run_stage("head", model, train_loader, val_loader, epochs=2, lr=1e-3, loss_fn=loss_fn, best=best, history=history)
-    unfreeze_all(model)                                      # stage 2: full network
+    unfreeze_all(model)                                 
     run_stage("full", model, train_loader, val_loader, epochs=8, lr=1e-4, loss_fn=loss_fn, best=best, history=history)
     pd.DataFrame(history).to_csv("models/history.csv", index=False)
     print("best val video AUC:", best["auc"])
