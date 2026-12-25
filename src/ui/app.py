@@ -23,7 +23,7 @@ st.set_page_config(page_title="DeepGuard", page_icon="🛡️", layout="wide")
 
 
 def api_get(path):
-    r = httpx.get(f"{API}{path}", timeout=30)
+    r = httpx.get(f"{API}{path}", timeout=30, follow_redirects=True)
     r.raise_for_status()
     return r
 

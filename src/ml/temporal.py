@@ -2,7 +2,7 @@ import random,sys
 import numpy as np, pandas as pd, torch, torch.nn as nn
 from sklearn.metrics import roc_auc_score, log_loss
 from torch.utils.data import Dataset, DataLoader
-from src.ml.train import compute_eer
+from src.ml.metrics import compute_eer
 
 SEQ, STRIDE, K= 16,8,4
 device= "cuda" if torch.cuda.is_available() else "cpu"

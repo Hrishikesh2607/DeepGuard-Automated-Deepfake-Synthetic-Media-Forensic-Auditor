@@ -1,23 +1,23 @@
 import logging
+import mimetypes
 import os
+import shutil
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import cv2
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
-from sqlalchemy import update
-
-from src.api.db import Base, Frame, SessionLocal, Video, engine, utcnow
-
 from dotenv import load_dotenv
-load_dotenv()                                  
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from sqlalchemy import select, update
-from src.api.db import Base, Frame, Report, SessionLocal, Video, engine, utcnow
+
+load_dotenv()
+
 from src.agents.report import generate_report, render_markdown
+from src.api.db import Base, Frame, Report, SessionLocal, Video, engine, utcnow
+from src.core import storage
 
 log = logging.getLogger("deepguard")
 STORAGE = Path(os.getenv("STORAGE_DIR", "storage"))
@@ -48,6 +48,26 @@ def readable_video(path: Path) -> bool:
     cap.release()
     return bool(ok)
 
+def offload(task_id, video_path):
+    if not storage.enabled():
+        return
+    try:
+        out = OUTPUTS / str(task_id)
+        vp = Path(video_path)
+        storage.put(vp, f"uploads/{vp.name}", mimetypes.guess_type(vp.name)[0])
+        for p in out.glob("heatmap_*.jpg"):
+            storage.put(p, f"outputs/{task_id}/{p.name}", "image/jpeg")
+        vp.unlink(missing_ok=True)                  
+        shutil.rmtree(out, ignore_errors=True)
+    except Exception:
+        log.exception("S3 offload failed; keeping files locally")
+
+def s3_redirect(key):
+    url = storage.presigned_if_exists(key)
+    if not url:
+        raise HTTPException(404, "Not found")
+    return RedirectResponse(url, status_code=307)
+
 def run_job(task_id: uuid.UUID):
     from src.ml.pipeline import analyze_video
     with SessionLocal() as db:
@@ -62,13 +82,16 @@ def run_job(task_id: uuid.UUID):
             if result["status"] == "ok":
                 video.manipulation_score = result["manipulation_score"]
                 video.verdict = result["verdict"]
-                db.add_all([Frame(video_id=task_id, frame_index=f["frame_index"], timestamp_s=f["timestamp_s"],
-                                  manipulation_confidence=f["cnn_prob"],heatmap_path=f["heatmap_path"])
-                            for f in result["frames"]])
+                db.add_all([
+                    Frame(video_id=task_id, frame_index=f["frame_index"],timestamp_s=f["timestamp_s"],
+                        manipulation_confidence=f["cnn_prob"],heatmap_path=f["heatmap_path"])
+                    for f in result["frames"]])
             else:
                 video.verdict = result["status"]
-            rep = generate_report(result)      
-            db.add(Report(video_id=task_id, executive_summary=rep["summary"],content=rep, generated_by=rep["generated_by"]))
+            rep = generate_report(result)
+            db.add(
+                Report(video_id=task_id, executive_summary=rep["summary"],
+                    content=rep,generated_by=rep["generated_by"]))
             video.status = "completed"
             video.finished_at = utcnow()
             db.commit()
@@ -82,6 +105,8 @@ def run_job(task_id: uuid.UUID):
                     v.error = f"{type(e).__name__}: {e}"[:500]
                     v.finished_at = utcnow()
                     err_db.commit()
+        if video.status == "completed":
+            offload(task_id, video.file_path)
 
 def public_result(task_id, result: dict) -> dict:   
     out = dict(result)
@@ -157,16 +182,18 @@ def heatmap(task_id: uuid.UUID, name: str):
     if name != Path(name).name or not (name.startswith("heatmap_") and name.endswith(".jpg")):
         raise HTTPException(404, "Not found")
     path = OUTPUTS / str(task_id) / name
-    if not path.is_file():
-        raise HTTPException(404, "Not found")
-    return FileResponse(path, media_type="image/jpeg")
+    if path.is_file():
+        return FileResponse(path, media_type="image/jpeg")
+    return s3_redirect(f"outputs/{task_id}/{name}")
 
 @app.get("/v1/report/{task_id}/video")
 def source_video(task_id: uuid.UUID):
     with SessionLocal() as db:
         v = db.get(Video, task_id)
-    if v is None or not Path(v.file_path).is_file():
+    if v is None:
         raise HTTPException(404, "Not found")
-    mt = {".mp4": "video/mp4", ".mov": "video/quicktime", ".avi": "video/x-msvideo"}.get(
-        Path(v.file_path).suffix.lower(), "application/octet-stream")
-    return FileResponse(v.file_path, media_type=mt)
+    path = Path(v.file_path)
+    if path.is_file():
+        mt = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return FileResponse(path, media_type=mt)
+    return s3_redirect(f"uploads/{path.name}")

@@ -11,12 +11,6 @@ use_amp = device == "cuda"
 BATCH, WORKERS = 32, 4         
 Path("models").mkdir(exist_ok=True)
 
-def compute_eer(y, p):
-    fpr, tpr, _ = roc_curve(y, p)
-    fnr = 1 - tpr
-    i = int(np.nanargmin(np.abs(fnr - fpr)))
-    return float((fpr[i] + fnr[i]) / 2)
-
 @torch.no_grad()
 def predict(model, loader):
     model.eval()
